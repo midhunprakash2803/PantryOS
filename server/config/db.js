@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 let lastConnectionError = null;
+let connectionPromise = null;
 
 const getConnectionStateLabel = (state) => {
     switch (state) {
@@ -23,26 +24,42 @@ const maskUri = (uri = '') => {
 };
 
 const connectDB = async () => {
+    if (mongoose.connection.readyState === 1) {
+        lastConnectionError = null;
+        return mongoose.connection;
+    }
+
+    if (connectionPromise) {
+        return connectionPromise;
+    }
+
     const uri = process.env.MONGO_URI;
     if (!uri) {
-        lastConnectionError = 'MONGO_URI is not set in server/.env';
+        lastConnectionError = 'MONGO_URI environment variable is not set';
         console.error(`MongoDB Configuration Error: ${lastConnectionError}`);
         return null;
     }
 
-    try {
-        mongoose.set('bufferCommands', false);
-        const conn = await mongoose.connect(uri, {
+    mongoose.set('bufferCommands', false);
+    connectionPromise = mongoose
+        .connect(uri, {
             serverSelectionTimeoutMS: 5000,
+        })
+        .then((conn) => {
+            lastConnectionError = null;
+            console.log(`MongoDB Connected: ${conn.connection.host}/${conn.connection.name}`);
+            return conn;
+        })
+        .catch((err) => {
+            lastConnectionError = err.message;
+            console.error(`MongoDB Connection Error (${maskUri(uri)}): ${err.message}`);
+            return null;
+        })
+        .finally(() => {
+            connectionPromise = null;
         });
-        lastConnectionError = null;
-        console.log(`MongoDB Connected: ${conn.connection.host}/${conn.connection.name}`);
-        return conn;
-    } catch (err) {
-        lastConnectionError = err.message;
-        console.error(`MongoDB Connection Error (${maskUri(uri)}): ${err.message}`);
-        return null;
-    }
+
+    return connectionPromise;
 };
 
 mongoose.connection.on('connected', () => {

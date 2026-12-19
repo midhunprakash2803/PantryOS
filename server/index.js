@@ -8,22 +8,27 @@ const pantryRoutes = require('./routes/pantryRoutes');
 const { requireAuth } = require('./middleware/authMiddleware');
 
 const envPath = path.join(__dirname, '.env');
-dotenv.config({ path: envPath, override: true });
-connectDB();
+dotenv.config({ path: envPath });
 
 const app = express();
 
 app.use(cors());
 app.use(express.json());
 
-app.get('/', (req, res) => {
+app.get('/', async (req, res) => {
+    if (!getDBStatus().connected) {
+        await connectDB();
+    }
     res.json({
         message: 'PantryOS API is running',
         db: getDBStatus(),
     });
 });
 
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
+    if (!getDBStatus().connected) {
+        await connectDB();
+    }
     const db = getDBStatus();
     res.status(db.connected ? 200 : 503).json({
         status: db.connected ? 'ok' : 'degraded',
@@ -32,7 +37,9 @@ app.get('/api/health', (req, res) => {
 });
 
 app.post('/api/health/reconnect', async (req, res) => {
-    dotenv.config({ path: envPath, override: true });
+    if (!process.env.VERCEL) {
+        dotenv.config({ path: envPath, override: true });
+    }
     await connectDB();
     const db = getDBStatus();
     res.status(db.connected ? 200 : 503).json({
@@ -41,13 +48,17 @@ app.post('/api/health/reconnect', async (req, res) => {
     });
 });
 
-const requireDb = (req, res, next) => {
-    const db = getDBStatus();
+const requireDb = async (req, res, next) => {
+    let db = getDBStatus();
+    if (!db.connected) {
+        await connectDB();
+        db = getDBStatus();
+    }
     if (!db.connected) {
         return res.status(503).json({
             message:
                 db.error ||
-                'Database is not connected. Verify MONGO_URI in server/.env.',
+                'Database is not connected. Verify MONGO_URI environment variable.',
             db,
         });
     }
@@ -71,14 +82,19 @@ app.use((err, req, res, next) => {
     });
 });
 
-const PORT = process.env.PORT || 5000;
-const server = app.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
-});
+if (!process.env.VERCEL && require.main === module) {
+    connectDB();
+    const PORT = process.env.PORT || 5000;
+    const server = app.listen(PORT, () => {
+        console.log(`Server running on http://localhost:${PORT}`);
+    });
 
-const shutdown = () => {
-    server.close(() => process.exit(0));
-};
+    const shutdown = () => {
+        server.close(() => process.exit(0));
+    };
 
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+}
+
+module.exports = app;
